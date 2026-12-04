@@ -962,6 +962,54 @@ namespace {
     const auto center = (static_cast<std::size_t>(framed->height / 2) * framed->width + framed->width / 2) * 4;
     TEST_CHECK(framed->rgba[center] > 200 && framed->rgba[center + 1] < 20);
 
+    // An embedded cover is intended artwork, so browsing keeps it clean while only sampled frames get the filmstrip.
+    const auto coverImage = fixture.root / "filmstrip-cover.png";
+    command(
+        {"ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=lime:s=64x32", "-frames:v", "1",
+         coverImage.native()}
+    );
+    const auto covered = fixture.root / "filmstrip-covered.mp4";
+    command(
+        {"ffmpeg",
+         "-nostdin",
+         "-v",
+         "error",
+         "-i",
+         coverImage.native(),
+         "-i",
+         video.native(),
+         "-map",
+         "0:v",
+         "-map",
+         "1:v",
+         "-c:v:0",
+         "png",
+         "-disposition:v:0",
+         "attached_pic",
+         "-c:v:1",
+         "copy",
+         "-disposition:v:1",
+         "default",
+         "-threads",
+         "1",
+         covered.native()}
+    );
+    const int coveredInput = ::open(covered.c_str(), O_RDONLY | O_CLOEXEC);
+    TEST_CHECK(coveredInput >= 0);
+    const auto renderCover = [&](luciole::ThumbnailPurpose purpose) {
+      return luciole::renderThumbnailProvider(coveredInput, "video/mp4", 128, {}, cancel.get(), purpose);
+    };
+    const auto coverPreview = renderCover(luciole::ThumbnailPurpose::Preview);
+    const auto coverThumbnail = renderCover(luciole::ThumbnailPurpose::Thumbnail);
+    ::close(coveredInput);
+    TEST_CHECK(coverPreview && coverThumbnail);
+    TEST_CHECK(coverThumbnail->width == coverPreview->width && coverThumbnail->height == coverPreview->height);
+    TEST_CHECK(coverThumbnail->rgba == coverPreview->rgba);
+    const auto coverCenter =
+        (static_cast<std::size_t>(coverThumbnail->height / 2) * coverThumbnail->width + coverThumbnail->width / 2) * 4;
+    TEST_CHECK(coverThumbnail->rgba[coverCenter] < 60 && coverThumbnail->rgba[coverCenter + 1] > 200);
+    TEST_CHECK(coverThumbnail->rgba != framed->rgba);
+
     // Missing and failing optional helpers keep the already selected frame.
     const auto bin = fixture.root / "filmstrip-bin";
     fs::create_directory(bin);
