@@ -1071,6 +1071,8 @@ namespace {
     });
     const auto target = store.root() / "normal" / luciole::ThumbnailStore::filename(entry.location().uri());
     fs::rename(target, target.string() + ".old");
+    // Another file manager may write a sampled frame at the same URI. A video cache is only reused when it is
+    // Luciole's own current thumbnail, so the embedded cover is regenerated and replaces the foreign frame.
     luciole::ThumbnailPng foreign{
         .image = picture(),
         .text = {
@@ -1083,11 +1085,18 @@ namespace {
     const auto bytes = sharedPng(foreign, PNG_TEXT_COMPRESSION_zTXt);
     write(target, bytes);
     luciole::ThumbnailService fresh;
-    const auto reused = fresh.request(entry, 128);
-    pump.until([&] { return reused && reused->ready; });
-    TEST_CHECK(reused->pixels && reused->pixels->rgba == foreign.image.rgba);
-    pump.drain();
-    TEST_CHECK(luciole::readThumbnailFile(target, 8U * 1024U * 1024U) == bytes);
+    const auto replaced = fresh.request(entry, 128);
+    pump.until([&] { return replaced && replaced->ready; });
+    TEST_CHECK(replaced->pixels && replaced->pixels->rgba != foreign.image.rgba);
+    pump.until([&] {
+      const auto cached = store.read(entry.location().uri(), 128, *entry.modifiedSeconds, entry.size);
+      return cached
+          && cached->text.contains("Software")
+          && cached->text.at("Software") == "Luciole"
+          && cached->text.contains("X-Luciole::VideoVersion")
+          && cached->text.at("X-Luciole::VideoVersion") == luciole::kVideoThumbnailVersion;
+    });
+    TEST_CHECK(luciole::readThumbnailFile(target, 8U * 1024U * 1024U) != bytes);
   }
 
   void testSvgThumbnails(const Fixture& fixture) {
